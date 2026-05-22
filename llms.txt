@@ -1,0 +1,161 @@
+# Miami Theater Voice Agent
+
+Vercel serverless API serving O Cinema (Miami Beach) showtimes to an ElevenLabs voice agent, with a Twilio voicemail system. Redis (Upstash) for caching and storage.
+
+## Systems
+
+Two independent systems on the same Vercel deployment:
+- **Showtimes**: Cron ingests Agile WebSales data → Redis → voice agent queries
+- **Voicemail**: Twilio phone number → recording/transcription → Redis + email → staff dashboard
+
+## API Endpoints
+
+### GET|POST /api/showtimes
+Query theater showtimes. Params: `date` (YYYY-MM-DD), `movie_title` (partial), `day_type` (today|tomorrow|weekend), `time_preference` (afternoon|evening|night). Returns `{success, data[], conversational_summary, query_info}`. `conversational_summary` is the field for voice TTS.
+
+### POST /api/cron/ingest-showtimes
+Fetches Agile WebSales data, processes, stores in Redis. Auth: `Authorization: Bearer $CRON_SECRET`. Called by Vercel Cron every 30 min.
+
+### POST /api/twilio/voicemail
+Twilio webhook. Returns TwiML to record up to 180s. Requires `export const config = { api: { bodyParser: true } }`. Validates Twilio signature.
+
+### POST /api/twilio/voicemail-callback
+Handles completed Twilio recordings. Stores voicemail in Redis, sends email via Resend, optional Discord notification.
+
+### POST /api/twilio/voicemail-transcription
+Updates voicemail record with transcript text. Sends follow-up email with transcript.
+
+### POST /api/twilio/recording-status
+Handles Twilio recording status updates.
+
+### GET /api/voicemail/dashboard
+Password-protected staff web UI. Session-based auth via STAFF_DASHBOARD_SECRET.
+
+### GET /api/voicemail/list
+JSON API for voicemail data. Auth: `Authorization: Bearer $STAFF_DASHBOARD_SECRET`. Params: `limit` (default 50), `offset`, `unlistened_only`. Returns JSON or HTML based on Accept header.
+
+### DELETE /api/voicemail/delete
+Remove voicemail. Auth: same bearer token. Param: `id` (RecordingSid). Removes from sorted set index and deletes record.
+
+### GET /api/voicemail/lookup
+Twilio Lookup enrichment for caller info (name, line type). Cached 30 days per number.
+
+## Utilities (api/utils/)
+
+- `redis-client.js` — `createRedisClient()`, uses KV_REST_API_URL > UPSTASH_REDIS_REST_URL
+- `validate-twilio.js` — `validateTwilioRequest(req)` → `{isValid, error}`
+- `auth-staff.js` — `authenticateStaff(req)` → `{authenticated, error}`
+- `rate-limit-auth.js` — IP-based brute force protection (5 attempts / 15 min window)
+- `timezone.js` — `getEasternTimeDate()`, `formatDateYYYYMMDD(date)` — always use for "today"
+- `voicemail-email.js` — Resend email helpers
+- `discord-notify.js` — Discord webhook notifications
+- `twilio-lookup.js` — Caller ID enrichment
+
+## Redis Schema
+
+```
+showtimes:current          string  Full processed dataset, 2hr TTL
+showtimes:last_updated     string  ISO timestamp of last ingest
+
+voicemails:index           zset    member=RecordingSid, score=timestamp (ms)
+voicemail:{RecordingSid}   string  JSON: {id, recordingUrl, duration, from, to, callSid,
+                                         transcription, transcriptionStatus, createdAt,
+                                         listened, callerName, callerType, callerLookedUp}
+
+rate-limit:auth:{ip}       string  Failed attempt count
+```
+
+## Showtime Data Shape (in Redis)
+
+```json
+{
+  "movies": [...],
+  "by_date": { "YYYY-MM-DD": [...] },
+  "weekend": { "friday": [...], "saturday": [...], "sunday": [...] },
+  "upcoming": [...],
+  "total_showtimes": 42
+}
+```
+
+## Environment Variables
+
+```
+# Required - showtimes
+AGILE_GUID                 Agile WebSales theater GUID
+CRON_SECRET                Bearer token for cron endpoint
+
+# Required - Redis (one set)
+KV_REST_API_URL            Vercel KV / Upstash URL (takes precedence)
+KV_REST_API_TOKEN          Vercel KV / Upstash token
+UPSTASH_REDIS_REST_URL     Fallback
+UPSTASH_REDIS_REST_TOKEN   Fallback
+
+# Required - voicemail
+TWILIO_ACCOUNT_SID
+TWILIO_AUTH_TOKEN          Also used for webhook signature validation
+RESEND_API_KEY
+OCINEMA_EMAIL              Primary recipient (fallback: STAFF_EMAIL)
+STAFF_EMAIL                Fallback recipient
+FROM_EMAIL                 Sender, e.g. "Name <email@domain.com>"
+STAFF_DASHBOARD_SECRET     Min 32 chars. Generate: openssl rand -base64 32
+BASE_URL                   Production URL, e.g. https://miami-theater-voice-agent.vercel.app
+
+# Optional
+DISCORD_WEBHOOK_URL        Discord notifications
+TWILIO_LOOKUP_ENABLED      Set false to disable caller lookup (default: enabled)
+```
+
+## Key Patterns
+
+```js
+// Twilio endpoints MUST have:
+export const config = { api: { bodyParser: true } };
+
+// Always use Eastern Time for date queries:
+import { getEasternTimeDate, formatDateYYYYMMDD } from './utils/timezone.js';
+const today = formatDateYYYYMMDD(getEasternTimeDate());
+
+// Set env vars without trailing newlines:
+printf '%s' "value" | vercel env add VAR_NAME production
+```
+
+## Voicemail Flow
+
+Caller dials Twilio number → Twilio POSTs /voicemail → TwiML records → recording complete → Twilio POSTs /voicemail-callback → Redis + email → Twilio POSTs /voicemail-transcription → Redis update + email with text → Staff views /dashboard
+
+ElevenLabs agents use native call transfer to route to the Twilio number. Do NOT build a custom webhook tool for voicemail routing.
+
+## Commands
+
+```
+npm test                  All tests
+npm run test:unit         Unit only
+npm run test:integration  Integration only
+npm run test:coverage     With coverage
+vercel dev                Local dev
+vercel --prod             Deploy to production
+```
+
+## Files
+
+```
+api/showtimes.js                     Main voice agent query endpoint
+api/cron/ingest-showtimes.js         Scheduled data ingestion
+api/twilio/voicemail.js              TwiML recording endpoint
+api/twilio/voicemail-callback.js     Post-recording handler
+api/twilio/voicemail-transcription.js Transcription handler
+api/twilio/recording-status.js       Recording status updates
+api/voicemail/dashboard.js           Staff web dashboard
+api/voicemail/list.js                Staff JSON API
+api/voicemail/delete.js              Delete endpoint
+api/voicemail/lookup.js              Caller lookup endpoint
+api/utils/redis-client.js
+api/utils/validate-twilio.js
+api/utils/auth-staff.js
+api/utils/rate-limit-auth.js
+api/utils/timezone.js
+api/utils/voicemail-email.js
+api/utils/discord-notify.js
+api/utils/twilio-lookup.js
+vercel.json                          Cron schedule + function config
+```

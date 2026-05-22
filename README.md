@@ -71,7 +71,7 @@ Automated endpoint for data ingestion (secured with bearer token).
 
 #### POST `/api/twilio/voicemail`
 
-Twilio webhook endpoint that returns TwiML for voicemail recording. Called by ElevenLabs Leave-Voicemail tool.
+Twilio webhook endpoint that returns TwiML for voicemail recording. Called directly by Twilio when a caller dials the configured Twilio phone number.
 
 **Features:**
 - Records up to 3 minutes of audio
@@ -351,8 +351,9 @@ vercel --prod
 
 **1. Configure Twilio:**
 - Sign up for [Twilio](https://www.twilio.com) account
+- Purchase a phone number from the Twilio Console
 - Copy Account SID and Auth Token to environment variables
-- Note: You don't need a Twilio phone number for this setup (ElevenLabs handles the call)
+- Set the phone number's webhook to `https://your-app.vercel.app/api/twilio/voicemail` (POST method)
 
 **2. Configure Email (Resend):**
 - Sign up for [Resend](https://resend.com) account (100 emails/day free)
@@ -361,11 +362,9 @@ vercel --prod
 - Add credentials to environment variables
 - Note: Use format `Name <email@domain.com>` for FROM_EMAIL
 
-**3. Configure ElevenLabs Agent:**
-- Upload `elevenlabs/voicemail-tool-config.json` as a new webhook tool
-- Update the URL to point to your deployed Vercel app
-- Add the tool to your conversational AI agent
-- The agent will now offer voicemail when appropriate
+**3. Configure ElevenLabs Agent (Optional):**
+- ElevenLabs agents support native call transfer — use that to route calls to your Twilio number
+- Do **not** build a custom webhook tool for voicemail routing; use ElevenLabs' built-in transfer capability instead
 
 **4. Configure Security (Required):**
 
@@ -447,14 +446,13 @@ Built on **Vercel's serverless platform** with automatic scaling:
 5. **API Serving**: `/api/showtimes` function serves cached data to voice agents
 
 **Voicemail System:**
-1. **Call Initiation**: Caller asks ElevenLabs agent to leave a message
-2. **Tool Invocation**: Agent calls Leave-Voicemail webhook tool
-3. **TwiML Generation**: `/api/twilio/voicemail` returns recording instructions
-4. **Recording**: Twilio records caller's message (up to 3 minutes)
-5. **Transcription**: Twilio generates automatic transcription
-6. **Storage**: Voicemail stored in Redis with timestamp indexing
-7. **Notification**: Staff receives email via Resend with recording link
-8. **Dashboard Access**: Staff can review voicemails at `/api/voicemail/list`
+1. **Call Initiation**: Caller dials the configured Twilio phone number (or ElevenLabs agent uses native call transfer)
+2. **TwiML Generation**: Twilio invokes `/api/twilio/voicemail`, which returns TwiML recording instructions
+3. **Recording**: Twilio records caller's message (up to 3 minutes)
+4. **Transcription**: Twilio generates automatic transcription
+5. **Storage**: Voicemail stored in Redis with timestamp indexing
+6. **Notification**: Staff receives email via Resend with recording link
+7. **Dashboard Access**: Staff can review voicemails at `/api/voicemail/dashboard`
 
 ### Data Structure & Caching
 

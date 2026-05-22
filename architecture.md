@@ -1,109 +1,96 @@
 # Miami Theater Voice Agent - System Architecture
 
+## System Overview
+
+Two independent systems share the same Vercel deployment and Redis instance:
+
+1. **Showtimes System** — fetches theater data on a schedule and serves it to the ElevenLabs voice agent
+2. **Voicemail System** — accepts calls via Twilio, records messages, notifies staff, and provides a management dashboard
+
+---
+
+## Showtimes System
+
 ```mermaid
 graph TB
-    %% External Systems
-    User[👤 User]
-    ElevenLabs[🎤 ElevenLabs Voice Agent]
-    AgileWS[🎬 Agile WebSales API<br/>O Cinema Data]
-    VercelCron[⏰ Vercel Cron Jobs]
+    User[Caller] -->|Voice query| ElevenLabs[ElevenLabs Voice Agent]
+    ElevenLabs -->|Webhook tool call| ShowtimesAPI[/api/showtimes]
+    ShowtimesAPI -->|Read cache| Redis[(Upstash Redis)]
+    Redis -->|Cached data| ShowtimesAPI
+    ShowtimesAPI -->|Voice-optimized JSON| ElevenLabs
+    ElevenLabs -->|Spoken response| User
 
-    %% Core Infrastructure
-    subgraph "Vercel Platform"
-        subgraph "API Endpoints"
-            ShowtimesAPI[📋 /api/showtimes<br/>Query Interface]
-            CronAPI[🔄 /api/cron/ingest-showtimes<br/>Data Ingestion]
-        end
-
-        subgraph "Serverless Functions"
-            ShowtimeHandler[🔍 Showtime Handler<br/>- Query Processing<br/>- Data Filtering<br/>- Voice Optimization]
-            CronHandler[📥 Cron Handler<br/>- Data Fetching<br/>- Processing<br/>- Caching]
-        end
-    end
-
-    subgraph "Data Layer"
-        UpstashRedis[(🗄️ Upstash Redis<br/>Serverless Cache)]
-        CachedData[📊 Cached Data<br/>- movies<br/>- by_date<br/>- weekend<br/>- upcoming]
-    end
-
-    subgraph "ElevenLabs Integration"
-        WebhookTool[🔧 Webhook Tool<br/>Miami-Theater-Showtimes]
-        ConvAgent[🤖 Conversational Agent<br/>Voice Interface]
-        SetupScript[⚙️ Setup Scripts<br/>Python & Node.js]
-    end
-
-    %% User Interaction Flow
-    User -->|Voice Commands| ElevenLabs
-    ElevenLabs -->|Natural Language| ConvAgent
-    ConvAgent -->|API Calls| WebhookTool
-    WebhookTool -->|HTTP GET| ShowtimesAPI
-
-    %% API Processing
-    ShowtimesAPI --> ShowtimeHandler
-    ShowtimeHandler -->|Query Cache| UpstashRedis
-    UpstashRedis -->|Return Data| ShowtimeHandler
-    ShowtimeHandler -->|Voice-Optimized Response| WebhookTool
-    WebhookTool -->|Structured Data| ConvAgent
-    ConvAgent -->|Text-to-Speech| ElevenLabs
-    ElevenLabs -->|Voice Response| User
-
-    %% Data Ingestion Flow
-    VercelCron -->|Every 30 min| CronAPI
-    CronAPI --> CronHandler
-    CronHandler -->|Fetch Shows| AgileWS
-    AgileWS -->|Raw JSON| CronHandler
-    CronHandler -->|Process & Transform| CachedData
-    CachedData -->|Store with TTL| UpstashRedis
-
-    %% Setup Flow
-    SetupScript -.->|Create Tool| WebhookTool
-    SetupScript -.->|Create Agent| ConvAgent
-    SetupScript -.->|Link Tool| ConvAgent
-
-    %% Styling
-    classDef external fill:#e1f5fe,stroke:#0277bd,stroke-width:2px
-    classDef vercel fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
-    classDef data fill:#e8f5e8,stroke:#388e3c,stroke-width:2px
-    classDef elevenlabs fill:#fff3e0,stroke:#f57c00,stroke-width:2px
-
-    class User,AgileWS,VercelCron external
-    class ShowtimesAPI,CronAPI,ShowtimeHandler,CronHandler vercel
-    class UpstashRedis,CachedData data
-    class ElevenLabs,WebhookTool,ConvAgent,SetupScript elevenlabs
+    VercelCron[Vercel Cron - every 30 min] -->|Trigger| CronAPI[/api/cron/ingest-showtimes]
+    CronAPI -->|Fetch shows| AgileWS[Agile WebSales API]
+    AgileWS -->|Raw JSON| CronAPI
+    CronAPI -->|Store with 2hr TTL| Redis
 ```
 
-## Component Descriptions
+**Data flow:**
+1. Vercel Cron triggers `/api/cron/ingest-showtimes` every 30 minutes
+2. Handler fetches from Agile WebSales API and transforms the data
+3. Processed showtimes stored in Redis under `showtimes:current` (2-hour TTL)
+4. Voice agent calls `/api/showtimes` with query params; handler reads from cache and returns voice-optimized JSON
 
-### External Systems
-- **User**: End users interacting via voice commands
-- **ElevenLabs Voice Agent**: AI-powered conversational interface
-- **Agile WebSales API**: Source of O Cinema theater data
-- **Vercel Cron Jobs**: Automated scheduling system
+---
 
-### Core API Layer
-- **Showtimes API**: Main query endpoint with CORS for voice agent integration
-- **Cron API**: Secured data ingestion endpoint with bearer token authentication
-- **Serverless Functions**: Request handlers optimized for voice interaction
+## Voicemail System
 
-### Data Management
-- **Upstash Redis**: Serverless cache with 2-hour TTL
-- **Cached Data**: Structured data optimized for voice queries (movies, by_date, weekend, upcoming)
+```mermaid
+graph TB
+    Caller[Caller] -->|Dials Twilio number| TwilioPhone[Twilio Phone Number]
+    TwilioPhone -->|POST webhook| VoicemailAPI[/api/twilio/voicemail]
+    VoicemailAPI -->|TwiML instructions| TwilioPhone
+    TwilioPhone -->|Records message| TwilioPhone
+    TwilioPhone -->|POST recording complete| CallbackAPI[/api/twilio/voicemail-callback]
+    TwilioPhone -->|POST transcription| TranscriptionAPI[/api/twilio/voicemail-transcription]
 
-### Voice Integration
-- **Webhook Tool**: ElevenLabs tool configuration pointing to Vercel API
-- **Conversational Agent**: Voice-optimized AI with theater domain knowledge
-- **Setup Scripts**: Automated configuration for tool and agent creation
+    CallbackAPI -->|Store voicemail record| Redis[(Upstash Redis)]
+    CallbackAPI -->|Email notification| Resend[Resend Email]
+    CallbackAPI -->|Optional notification| Discord[Discord Webhook]
+    TranscriptionAPI -->|Update record with text| Redis
+    TranscriptionAPI -->|Follow-up email with transcript| Resend
 
-## Data Flow Patterns
+    Staff[Staff] -->|Browser login| Dashboard[/api/voicemail/dashboard]
+    Dashboard -->|Read voicemails| Redis
+    Staff -->|Delete voicemail| DeleteAPI[/api/voicemail/delete]
+    DeleteAPI -->|Remove from Redis| Redis
+```
 
-1. **Voice Interaction**: User → ElevenLabs → Conversational Agent → Webhook Tool → API → Cache → Response
-2. **Data Ingestion**: Cron → API → Agile WebSales → Processing → Cache Storage
-3. **Setup Process**: Scripts → Tool Creation → Agent Creation → Tool Linking
+**Data flow:**
+1. Caller dials the Twilio phone number (or ElevenLabs agent uses native call transfer to the number)
+2. Twilio POSTs to `/api/twilio/voicemail`; handler returns TwiML to record up to 3 minutes
+3. Recording completes → Twilio POSTs to `/api/twilio/voicemail-callback`; handler stores metadata in Redis and sends email via Resend
+4. Transcription completes → Twilio POSTs to `/api/twilio/voicemail-transcription`; handler updates the Redis record and sends a second email with the transcript text
+5. Staff logs in to `/api/voicemail/dashboard` to review, listen, and delete voicemails
 
-## Key Features
+---
 
-- **Voice-Optimized Responses**: Summary fields formatted for text-to-speech
-- **Intelligent Caching**: 30-minute ingestion with 2-hour cache TTL
-- **Natural Language Processing**: Automatic mapping of conversational queries to API parameters
-- **Dual Implementation**: Both Python and Node.js setup options
-- **Development Fallbacks**: Mock data when Redis unavailable
+## Shared Infrastructure
+
+| Layer | Technology | Purpose |
+|-------|-----------|---------|
+| Hosting | Vercel Serverless Functions | All `/api/*` endpoints |
+| Scheduling | Vercel Cron | Showtime ingestion every 30 min |
+| Cache / Storage | Upstash Redis | Showtime cache + voicemail storage |
+| Voice AI | ElevenLabs | Conversational agent + call transfer |
+| Telephony | Twilio | Phone number, recording, transcription |
+| Email | Resend | Staff notifications |
+
+### Redis Key Schema
+
+**Showtimes:**
+- `showtimes:current` — full processed dataset (2-hour TTL)
+- `showtimes:last_updated` — ISO timestamp of last successful ingest
+
+**Voicemails:**
+- `voicemails:index` — sorted set of RecordingSids ordered by timestamp
+- `voicemail:{RecordingSid}` — individual voicemail record (URL, duration, caller, transcription, timestamps)
+
+---
+
+## Security
+
+- **Cron endpoint** (`/api/cron/ingest-showtimes`): bearer token via `CRON_SECRET`
+- **Twilio webhooks**: signature validation via `TWILIO_AUTH_TOKEN` on every inbound request
+- **Staff dashboard**: password-protected session via `STAFF_DASHBOARD_SECRET` (min 32 chars), with IP-based rate limiting (5 attempts / 15 min)
