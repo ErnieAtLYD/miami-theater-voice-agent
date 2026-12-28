@@ -32,7 +32,8 @@ class MockRedis {
     return value || null;
   }
 
-  async set(key, value) {
+  async set(key, value, options = {}) {
+    if (options.nx && this.data.has(key)) return null;
     this.data.set(key, value);
     return 'OK';
   }
@@ -231,6 +232,63 @@ describe('Voicemail Callback Flow (E2E Integration Test)', () => {
       }),
       'new'
     );
+  });
+
+  test('repeat delivery of the same recording sends one alert and keeps the stored record', async () => {
+    jest.unstable_mockModule('@upstash/redis', () => ({
+      Redis: jest.fn(() => mockRedis)
+    }));
+    jest.unstable_mockModule('../../api/utils/voicemail-email.js', () => ({
+      sendVoicemailEmail: emailSendSpy
+    }));
+    const discordSendSpy = jest.fn().mockResolvedValue();
+    jest.unstable_mockModule('../../api/utils/discord-notify.js', () => ({
+      sendDiscordNotification: discordSendSpy
+    }));
+    process.env.DISCORD_WEBHOOK_URL = 'https://discord.example/webhook';
+    process.env.TWILIO_LOOKUP_ENABLED = 'false';
+
+    const callbackHandler = (await import('../../api/twilio/voicemail-callback.js?t=repeat' + Date.now())).default;
+
+    const callbackUrl = 'https://miami-theater-voice-agent.vercel.app/api/twilio/voicemail-callback';
+    const body = {
+      RecordingSid: 'RErepeat',
+      RecordingUrl: 'https://api.twilio.com/recordings/RErepeat',
+      RecordingDuration: '13',
+      CallSid: 'CAxxxxx',
+      From: '+12345678901',
+      To: '+19876543210',
+      RecordingStatus: 'completed'
+    };
+    const deliver = async () => {
+      const { req, res } = createMocks({
+        method: 'POST',
+        url: '/api/twilio/voicemail-callback',
+        headers: {
+          'x-twilio-signature': getExpectedTwilioSignature(process.env.TWILIO_AUTH_TOKEN, callbackUrl, body),
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'miami-theater-voice-agent.vercel.app'
+        },
+        body
+      });
+      await callbackHandler(req, res);
+      return res;
+    };
+
+    await deliver();
+
+    // A transcription lands between the two deliveries
+    const record = JSON.parse(await mockRedis.get('voicemail:RErepeat'));
+    record.transcription = 'Hello. Hello.';
+    await mockRedis.set('voicemail:RErepeat', JSON.stringify(record));
+
+    const second = await deliver();
+
+    expect(second._getStatusCode()).toBe(200);
+    expect(second._getData()).toContain('<Hangup');
+    expect(discordSendSpy).toHaveBeenCalledTimes(1);
+    expect(emailSendSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(await mockRedis.get('voicemail:RErepeat')).transcription).toBe('Hello. Hello.');
   });
 
   test('callback endpoint rejects invalid Twilio signature', async () => {

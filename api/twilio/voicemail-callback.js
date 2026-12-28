@@ -4,6 +4,7 @@ import { createRedisClient } from '../utils/redis-client.js';
 import { validateTwilioRequest } from '../utils/validate-twilio.js';
 import { sendVoicemailEmail } from '../utils/voicemail-email.js';
 import { sendDiscordNotification } from '../utils/discord-notify.js';
+import { notifyOnce } from '../utils/notify-once.js';
 import { lookupCaller } from '../utils/twilio-lookup.js';
 
 // Configure Vercel to parse form data
@@ -78,13 +79,18 @@ export default async function handler(req, res) {
       member: RecordingSid
     });
 
-    // Store the full voicemail data
-    await redis.set(`voicemail:${RecordingSid}`, JSON.stringify(voicemail));
+    // Store the full voicemail data. NX: if Twilio delivers this callback again,
+    // keep the existing record (it may already hold a transcription or listened flag).
+    const stored = await redis.set(`voicemail:${RecordingSid}`, JSON.stringify(voicemail), { nx: true });
+    const isRepeat = stored === null;
+    if (isRepeat) {
+      console.warn('Repeat recording callback:', { RecordingSid, CallSid, RecordingStatus });
+    }
 
     // Perform caller lookup (async, cached, cost-optimized)
     // This runs in the background and updates the voicemail record if successful
     // Failures are logged but don't block the voicemail from being saved
-    (async () => {
+    if (!isRepeat) (async () => {
       try {
         const lookupData = await lookupCaller(From, redis, false);
         if (lookupData) {
@@ -118,7 +124,11 @@ export default async function handler(req, res) {
     // Note: This uses Resend for email delivery
     if (process.env.RESEND_API_KEY && process.env.STAFF_EMAIL) {
       try {
-        await sendVoicemailEmail(voicemail, 'new');
+        await notifyOnce(
+          redis,
+          { recordingSid: RecordingSid, channel: 'email', type: 'new' },
+          () => sendVoicemailEmail(voicemail, 'new')
+        );
       } catch (emailError) {
         console.error('Failed to send email notification:', emailError);
         // Don't fail the request if email fails
@@ -130,7 +140,11 @@ export default async function handler(req, res) {
     // Send Discord notification
     if (process.env.DISCORD_WEBHOOK_URL) {
       try {
-        await sendDiscordNotification(voicemail, 'new');
+        await notifyOnce(
+          redis,
+          { recordingSid: RecordingSid, channel: 'discord', type: 'new' },
+          () => sendDiscordNotification(voicemail, 'new')
+        );
       } catch (discordError) {
         console.error('Failed to send Discord notification:', discordError);
         // Don't fail the request if Discord fails
