@@ -4,6 +4,7 @@ import { createRedisClient } from '../utils/redis-client.js';
 import { validateStaffAuth } from '../utils/auth-staff.js';
 import { escapeHtml } from '../utils/voicemail-email.js';
 import { formatLineType } from '../utils/twilio-lookup.js';
+import { formatTimestampEastern } from '../utils/timezone.js';
 
 /**
  * Retrieves and displays voicemail list for staff
@@ -387,7 +388,7 @@ function generateHTMLView(voicemails, total) {
                   ${vm.lineType ? `<span class="line-type-badge" title="${escapeHtml(vm.lineTypeIntelligence?.carrierName || vm.lineType)}">${lineTypeInfo.emoji} ${lineTypeInfo.label}</span>` : ''}
                 </h3>
                 <p>
-                  ${vm.callerName ? escapeHtml(vm.from) + ' • ' : ''}${escapeHtml(new Date(vm.createdAt).toLocaleString())}
+                  ${vm.callerName ? escapeHtml(vm.from) + ' • ' : ''}${escapeHtml(formatTimestampEastern(vm.createdAt))}
                 </p>
               </div>
             </div>

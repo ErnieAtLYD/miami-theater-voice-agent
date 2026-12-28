@@ -1,5 +1,6 @@
 // api/utils/discord-notify.js
 // Shared utilities for Discord webhook notifications
+import { formatTimestampEastern } from './timezone.js';
 
 /**
  * Sends a voicemail notification to Discord
@@ -41,7 +42,7 @@ export async function sendDiscordNotification(voicemail, notificationType = 'new
  * @returns {Object} Discord webhook payload
  */
 function buildNewVoicemailPayload(voicemail) {
-  const timestamp = new Date(voicemail.createdAt).toLocaleString('en-US', {
+  const timestamp = formatTimestampEastern(voicemail.createdAt, {
     dateStyle: 'medium',
     timeStyle: 'short'
   });
@@ -110,7 +111,7 @@ function buildNewVoicemailPayload(voicemail) {
  * @returns {Object} Discord webhook payload
  */
 function buildTranscriptionPayload(voicemail) {
-  const timestamp = new Date(voicemail.createdAt).toLocaleString('en-US', {
+  const timestamp = formatTimestampEastern(voicemail.createdAt, {
     dateStyle: 'medium',
     timeStyle: 'short'
   });

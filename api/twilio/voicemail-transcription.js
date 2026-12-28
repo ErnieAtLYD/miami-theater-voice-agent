@@ -4,6 +4,7 @@ import { createRedisClient } from '../utils/redis-client.js';
 import { validateTwilioRequest } from '../utils/validate-twilio.js';
 import { sendVoicemailEmail } from '../utils/voicemail-email.js';
 import { sendDiscordNotification } from '../utils/discord-notify.js';
+import { notifyOnce } from '../utils/notify-once.js';
 
 // Configure Vercel to parse form data
 export const config = {
@@ -70,7 +71,11 @@ export default async function handler(req, res) {
           // Optionally send updated email notification with transcription
           if (process.env.RESEND_API_KEY && process.env.STAFF_EMAIL && TranscriptionText) {
             try {
-              await sendVoicemailEmail(voicemail, 'transcription');
+              await notifyOnce(
+                redis,
+                { recordingSid: RecordingSid, channel: 'email', type: 'transcription' },
+                () => sendVoicemailEmail(voicemail, 'transcription')
+              );
             } catch (emailError) {
               console.error('Failed to send transcription email:', emailError);
             }
@@ -79,7 +84,11 @@ export default async function handler(req, res) {
           // Send Discord notification with transcription
           if (process.env.DISCORD_WEBHOOK_URL && TranscriptionText) {
             try {
-              await sendDiscordNotification(voicemail, 'transcription');
+              await notifyOnce(
+                redis,
+                { recordingSid: RecordingSid, channel: 'discord', type: 'transcription' },
+                () => sendDiscordNotification(voicemail, 'transcription')
+              );
             } catch (discordError) {
               console.error('Failed to send Discord transcription notification:', discordError);
             }

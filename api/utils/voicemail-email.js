@@ -1,5 +1,6 @@
 // api/utils/voicemail-email.js
 // Shared utilities for voicemail email notifications
+import { formatTimestampEastern } from './timezone.js';
 
 /**
  * Escapes HTML special characters to prevent XSS attacks
@@ -65,7 +66,7 @@ function buildNewVoicemailEmail(voicemail) {
       <h2>New Voicemail Message</h2>
       <p><strong>From:</strong> ${escapeHtml(voicemail.from)}</p>
       <p><strong>Duration:</strong> ${voicemail.duration} seconds</p>
-      <p><strong>Received:</strong> ${escapeHtml(new Date(voicemail.createdAt).toLocaleString())}</p>
+      <p><strong>Received:</strong> ${escapeHtml(formatTimestampEastern(voicemail.createdAt))}</p>
       <p><strong>Recording:</strong> <a href="${escapeHtml(voicemail.recordingUrl)}">Listen to Recording</a></p>
       ${voicemail.transcription ? `<p><strong>Transcription:</strong><br/>${escapeHtml(voicemail.transcription)}</p>` : '<p><em>Transcription pending...</em></p>'}
       <hr/>
@@ -88,7 +89,7 @@ function buildTranscriptionEmail(voicemail) {
       <h2>Voicemail Transcription Available</h2>
       <p><strong>From:</strong> ${escapeHtml(voicemail.from)}</p>
       <p><strong>Duration:</strong> ${voicemail.duration} seconds</p>
-      <p><strong>Received:</strong> ${escapeHtml(new Date(voicemail.createdAt).toLocaleString())}</p>
+      <p><strong>Received:</strong> ${escapeHtml(formatTimestampEastern(voicemail.createdAt))}</p>
       <hr/>
       <h3>Transcription:</h3>
       <p>${escapeHtml(voicemail.transcription)}</p>

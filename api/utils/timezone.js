@@ -95,6 +95,21 @@ export function formatTimeEastern(dateTimeString) {
 }
 
 /**
+ * Formats a real UTC timestamp (e.g. voicemail.createdAt) for people in Miami.
+ * Vercel functions run in UTC, so toLocaleString() without a timeZone shows UTC.
+ * Do not use for Agile datetimes, which are already in Eastern Time: see formatTimeEastern().
+ * @param {string|number|Date} timestamp - UTC timestamp
+ * @param {Object} options - Intl.DateTimeFormat options
+ * @returns {string} Formatted date and time in Eastern Time
+ */
+export function formatTimestampEastern(timestamp, options = {}) {
+  return new Date(timestamp).toLocaleString('en-US', {
+    ...options,
+    timeZone: 'America/New_York'
+  });
+}
+
+/**
  * Parses a 12-hour format time string (e.g., "7:30 PM") to 24-hour components
  * @param {string} timeString - Time string in 12-hour format with AM/PM
  * @returns {object|null} Object with { hour, minute } in 24-hour format, or null if invalid

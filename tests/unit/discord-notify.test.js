@@ -374,6 +374,31 @@ describe('Discord Notification Utility', () => {
     });
   });
 
+  describe('Received time', () => {
+    const receivedFrom = async (createdAt, type) => {
+      await sendDiscordNotification({
+        id: 'RE123',
+        from: '+1234567890',
+        duration: 13,
+        createdAt,
+        recordingUrl: 'https://example.com/recording.wav',
+        transcription: 'Hello. Hello.'
+      }, type);
+      const payload = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
+      const field = payload.embeds[0].fields.find(f => f.name === '🕒 Received');
+      return field.value.replace(/\u202f/g, ' ');
+    };
+
+    test('shows Miami time in winter, not UTC', async () => {
+      expect(await receivedFrom('2026-12-26T21:12:00.000Z', 'new')).toBe('Dec 26, 2026, 4:12 PM');
+      expect(await receivedFrom('2026-12-26T21:12:00.000Z', 'transcription')).toBe('Dec 26, 2026, 4:12 PM');
+    });
+
+    test('shows Miami time in summer (daylight saving)', async () => {
+      expect(await receivedFrom('2026-07-04T01:30:00.000Z', 'new')).toBe('Jul 3, 2026, 9:30 PM');
+    });
+  });
+
   describe('Edge Cases', () => {
     test('should handle voicemail without recording URL', async () => {
       const voicemail = {
